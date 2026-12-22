@@ -69,6 +69,8 @@ let results, resultsAllYears;
 let index;
 let host3 = '';
 let category = '';
+/** `site.tld` for a `site` category as both are used by the authors */
+let category2;
 /** @type RegExp */
 let rxCategory;
 let searchGlobals = !tabUrlSupported || $searchGlobals.checked;
@@ -108,7 +110,6 @@ styleFinder.on = async (method, styleId, busy) => {
   await fn(styleId);
 };
 styleFinder.inline = () => {
-  calcCategory();
   ready = start();
 };
 styleFinder.inSite = event => {
@@ -233,7 +234,9 @@ function errorIfNoneFound() {
 async function start({keepYears} = {}) {
   try {
     results = [];
-    for (let retry = 0; !results.length && retry <= 2; retry++) {
+    // start() is called again when the second index is loaded, so undo the previous retry
+    calcCategory();
+    for (let retry = 0; !results.length && retry <= 1; retry++) {
       results = await search({retry});
     }
     if (results.length) {
@@ -540,6 +543,7 @@ function uninstall() {
 function calcCategory({retry} = {}) {
   const old = category;
   const u = tabUrlSupported && new URL(tabUrl);
+  category2 = null;
   if (!u?.href) {
     category = GLOBAL;
   } else if (u.protocol === 'file:') {
@@ -549,15 +553,13 @@ function calcCategory({retry} = {}) {
   } else {
     const parts = u.hostname.replace(/\.(?:com?|org)(\.\w{2,3})$/, '$1').split('.');
     const [tld, main = u.hostname, third, fourth] = parts.reverse();
-    const keepTld = retry !== 1 && !(
-      tld === 'com' ||
-      tld === 'org' && main !== 'userstyles'
-    );
+    const site = `${main}.${tld}`;
     const keepThird = !retry && (
       fourth ||
       third && third !== 'www' && third !== 'm'
     );
-    category = (keepThird && `${third}.` || '') + main + (keepTld || keepThird ? `.${tld}` : '');
+    category = keepThird ? `${third}.${site}` : main;
+    if (!keepThird) category2 = site;
     if (!host3) host3 = keepThird && category;
   }
   rxCategory = new RegExp(`\\b${stringAsRegExpStr(category)}\\b`, 'i');
@@ -619,6 +621,7 @@ function isResultMatching(res) {
   let bias;
   return (bias =
     c === category ||
+    c === category2 ||
     host3 && (
       c.includes('.')
         ? host3.charCodeAt(host3.length - c.length - 1) === 46/*.*/ && host3.endsWith(c)
