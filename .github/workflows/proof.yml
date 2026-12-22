@@ -1,0 +1,56 @@
+name: index proof
+on: {push: {branches: ['scratch/index-proof']}, workflow_dispatch: {}}
+jobs:
+  extension:
+    name: built extension ${{matrix.name}}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: without the fix, ref: 6a3bae196e8656279cadda6ea2d931ffc5959f67}
+          - {name: with the fix, ref: 89f311d78878a29fad2e2ce186732df81d1d285f}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with: {ref: '${{matrix.ref}}', path: app, fetch-depth: 100, fetch-tags: true}
+      - uses: pnpm/action-setup@v6
+        with: {package_json_file: app/package.json}
+      - uses: actions/setup-node@v6
+        with: {node-version-file: app/package.json}
+      - run: pnpm install --ignore-scripts
+        working-directory: app
+      - run: pnpm build-chrome-mv3 && ls dist | head -40
+        working-directory: app
+      - run: npm init -y >/dev/null && npm i playwright && npx playwright install --with-deps chromium
+        working-directory: proof
+      - name: index URL answers with the archive
+        id: url
+        continue-on-error: true
+        run: node proof/url.mjs app
+      - name: popup search shows archive styles
+        id: popup
+        continue-on-error: true
+        run: node proof/popup.mjs app
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: 'proof ${{matrix.name}}', path: proof/out, if-no-files-found: warn}
+      - run: |
+          echo "url check: ${{steps.url.outcome}}, popup check: ${{steps.popup.outcome}}"
+          [ "${{steps.url.outcome}}${{steps.popup.outcome}}" = successsuccess ]
+  project-ci:
+    name: project tests and builds with the fix
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with: {ref: 89f311d78878a29fad2e2ce186732df81d1d285f, fetch-depth: 100, fetch-tags: true}
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with: {node-version-file: package.json}
+      - run: pnpm install --ignore-scripts
+      - run: pnpm test
+      - run: pnpm build-chrome-mv3
+      - run: pnpm build-firefox
+      - run: pnpm build-mv2
