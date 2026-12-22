@@ -1,23 +1,22 @@
-import {mkdirSync, mkdtempSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {chromium} from 'playwright';
 import {createServer} from 'node:https';
-import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
 import {execSync} from 'node:child_process';
-const USW = 'https://userstyles.world/api/index/uso-format';
-const live = await fetch(USW).then(async (r) => ({status: r.status, text: await r.text()}), (e) => ({status: String(e), text: ''}));
-const usable = live.status === 200 && live.text.length > 1e6;
-console.log('userstyles.world answers this runner:', live.status, 'length', live.text.length, usable ? '' : JSON.stringify(live.text.slice(0, 160)));
-const extra = [];
-if (!usable) { // serve the copy saved today so that only the archive URL differs between the two runs
-  execSync('openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/k.pem -out /tmp/c.pem -days 2 -subj /CN=userstyles.world', {stdio: 'ignore'});
-  const body = gunzipSync(readFileSync('proof/usw.json.gz'));
-  createServer({key: readFileSync('/tmp/k.pem'), cert: readFileSync('/tmp/c.pem')}, (q, r) => { const ok = q.url.startsWith('/api/index'); r.writeHead(ok ? 200 : 404, {'content-type': 'application/json'}); r.end(ok ? body : ''); }).listen(8443);
-  extra.push('--host-resolver-rules=MAP userstyles.world:443 127.0.0.1:8443', '--ignore-certificate-errors');
-  console.log('using the saved userstyles.world index, bytes', body.length);
-}
+// userstyles.world refuses headless browsers, so the test serves a copy of its public index saved on 22 Dec 2026.
+// Only the archive index is downloaded live, which is the part that differs between the two runs.
+execSync('openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/k.pem -out /tmp/c.pem -days 2 -subj /CN=userstyles.world', {stdio: 'ignore'});
+const body = gunzipSync(readFileSync('proof/usw.json.gz'));
+let served = 0;
+const server = createServer({key: readFileSync('/tmp/k.pem'), cert: readFileSync('/tmp/c.pem')}, (q, r) => {
+  const ok = q.url.startsWith('/api/index');
+  if (ok) served++;
+  r.writeHead(ok ? 200 : 404, {'content-type': 'application/json'});
+  r.end(ok ? body : '');
+}).listen(8443);
+const extra = ['--host-resolver-rules=MAP userstyles.world 127.0.0.1:8443', '--ignore-certificate-errors'];
 const ext = resolve(process.argv[2], 'dist'), out = resolve('proof/out');
 mkdirSync(out, {recursive: true});
 const ctx = await chromium.launchPersistentContext(mkdtempSync(tmpdir() + '/p-'), {channel: 'chromium', args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, ...extra]});
@@ -53,4 +52,6 @@ for (const host of ['github.com', 'en.wikipedia.org']) {
   await popup.close(); await site.close();
 }
 await ctx.close();
+server.close();
+console.log('saved userstyles.world index served', served, 'times');
 process.exit(bad ? 1 : 0);
